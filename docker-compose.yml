@@ -1,0 +1,81 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: routeledger-postgres
+    environment:
+      POSTGRES_DB: routeledger
+      POSTGRES_USER: routeledger
+      POSTGRES_PASSWORD: routeledger_pass
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U routeledger -d routeledger']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - routeledger-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: routeledger-redis
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - routeledger-net
+
+  api:
+    build:
+      context: ./Test_RouteLedger_AI_Backend
+      dockerfile: Dockerfile
+    container_name: routeledger-api
+    environment:
+      DATABASE_URL: postgresql://routeledger:routeledger_pass@postgres:5432/routeledger?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: docker-compose-secret-change-in-production
+      JWT_EXPIRATION: 3600
+      PORT: 3000
+      NODE_ENV: production
+      CORS_ORIGIN: http://localhost:5173
+      THROTTLE_TTL: 60000
+      THROTTLE_LIMIT: 300
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+    ports:
+      - '3000:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - routeledger-net
+
+  frontend:
+    build:
+      context: ./Test_RouteLedger_AI_Frontend
+      dockerfile: Dockerfile
+    container_name: routeledger-frontend
+    ports:
+      - '5173:80'
+    depends_on:
+      - api
+    networks:
+      - routeledger-net
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  routeledger-net:
+    driver: bridge
