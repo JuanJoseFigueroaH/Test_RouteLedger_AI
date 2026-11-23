@@ -1,0 +1,169 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum DeliveryStatus {
+  CREADA
+  ASIGNADA
+  RECOGIDA
+  EN_RUTA
+  ENTREGADA
+  FALLIDA
+}
+
+model Merchant {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(255)
+  email     String   @unique @db.VarChar(255)
+  timezone  String   @default("America/Bogota") @db.VarChar(50)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  deliveries    Delivery[]
+  merchantRates MerchantRate[]
+  userMerchants UserMerchant[]
+
+  @@index([name])
+  @@map("merchants")
+}
+
+model Courier {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(255)
+  email     String   @unique @db.VarChar(255)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  deliveries Delivery[]
+
+  @@index([name])
+  @@map("couriers")
+}
+
+model MerchantRate {
+  id          String    @id @default(uuid()) @db.Uuid
+  merchantId  String    @map("merchant_id") @db.Uuid
+  baseAmount  Decimal   @map("base_amount") @db.Decimal(12, 2)
+  perKmAmount Decimal   @map("per_km_amount") @db.Decimal(12, 2)
+  currency    String    @default("COP") @db.VarChar(3)
+  version     Int       @default(1)
+  validFrom   DateTime  @map("valid_from")
+  validTo     DateTime? @map("valid_to")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  merchant         Merchant          @relation(fields: [merchantId], references: [id])
+  costCalculations CostCalculation[]
+
+  @@unique([merchantId, version])
+  @@index([merchantId, validFrom])
+  @@map("merchant_rates")
+}
+
+model Delivery {
+  id             String         @id @default(uuid()) @db.Uuid
+  trackingNumber String         @unique @map("tracking_number") @db.VarChar(50)
+  merchantId     String         @map("merchant_id") @db.Uuid
+  courierId      String?        @map("courier_id") @db.Uuid
+  currentStatus  DeliveryStatus @default(CREADA) @map("current_status")
+  pickupLat      Float?         @map("pickup_lat")
+  pickupLng      Float?         @map("pickup_lng")
+  deliveryLat    Float?         @map("delivery_lat")
+  deliveryLng    Float?         @map("delivery_lng")
+  totalCost      Decimal        @default(0) @map("total_cost") @db.Decimal(12, 2)
+  currency       String         @default("COP") @db.VarChar(3)
+  metadata       Json?
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  merchant        Merchant          @relation(fields: [merchantId], references: [id])
+  courier         Courier?          @relation(fields: [courierId], references: [id])
+  events          DeliveryEvent[]
+  costCalculation CostCalculation?
+
+  @@index([merchantId])
+  @@index([courierId])
+  @@index([courierId, updatedAt])
+  @@index([currentStatus])
+  @@map("deliveries")
+}
+
+model DeliveryEvent {
+  id              String         @id @default(uuid()) @db.Uuid
+  eventId         String         @unique @map("event_id") @db.VarChar(100)
+  deliveryId      String         @map("delivery_id") @db.Uuid
+  status          DeliveryStatus
+  eventOccurredAt DateTime       @map("event_occurred_at")
+  receivedAt      DateTime       @default(now()) @map("received_at")
+  metadata        Json?
+  createdAt       DateTime       @default(now()) @map("created_at")
+
+  delivery Delivery @relation(fields: [deliveryId], references: [id])
+
+  @@index([deliveryId, eventOccurredAt])
+  @@index([eventOccurredAt])
+  @@map("delivery_events")
+}
+
+model CostCalculation {
+  id                       String         @id @default(uuid()) @db.Uuid
+  deliveryId               String         @unique @map("delivery_id") @db.Uuid
+  merchantRateId           String         @map("merchant_rate_id") @db.Uuid
+  rateVersion              Int            @map("rate_version")
+  terminalStatus           DeliveryStatus @map("terminal_status")
+  terminalEventOccurredAt  DateTime       @map("terminal_event_occurred_at")
+  baseAmount               Decimal        @map("base_amount") @db.Decimal(12, 2)
+  distanceKm               Decimal        @map("distance_km") @db.Decimal(10, 3)
+  perKmAmount              Decimal        @map("per_km_amount") @db.Decimal(12, 2)
+  distanceCost             Decimal        @map("distance_cost") @db.Decimal(12, 2)
+  subtotal                 Decimal        @db.Decimal(12, 2)
+  nightSurchargeApplied    Boolean        @default(false) @map("night_surcharge_applied")
+  nightSurchargePercent    Decimal        @default(0) @map("night_surcharge_percent") @db.Decimal(5, 4)
+  nightSurchargeAmount     Decimal        @default(0) @map("night_surcharge_amount") @db.Decimal(12, 2)
+  totalCost                Decimal        @map("total_cost") @db.Decimal(12, 2)
+  currency                 String         @default("COP") @db.VarChar(3)
+  createdAt                DateTime       @default(now()) @map("created_at")
+
+  delivery     Delivery     @relation(fields: [deliveryId], references: [id])
+  merchantRate MerchantRate @relation(fields: [merchantRateId], references: [id])
+
+  @@index([deliveryId])
+  @@index([terminalEventOccurredAt])
+  @@map("cost_calculations")
+}
+
+model User {
+  id        String   @id @default(uuid()) @db.Uuid
+  email     String   @unique @db.VarChar(255)
+  password  String   @db.VarChar(255)
+  role      String   @default("operator") @db.VarChar(50)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  merchantPermissions UserMerchant[]
+
+  @@map("users")
+}
+
+model UserMerchant {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  merchantId String   @map("merchant_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, merchantId])
+  @@index([userId])
+  @@index([merchantId])
+  @@map("user_merchants")
+}
